@@ -38,10 +38,20 @@ fn main() {
     let mut window = match Window::new(init_w, init_h) {
         Some(w) => w,
         None => {
-            win32::show_fatal_error(
-                "Failed to create the ASHLINE window.\n\
-                 Check that your display drivers are working and try again.",
-            );
+            let detail = Window::last_create_error();
+            if detail.is_empty() {
+                win32::show_fatal_error(
+                    "Failed to create the ASHLINE window.\n\
+                     Check that your display drivers are working and try again.",
+                );
+            } else {
+                win32::show_fatal_error(
+                    &format!(
+                        "Failed to create the ASHLINE window.\n\n{}",
+                        detail
+                    ),
+                );
+            }
             std::process::exit(1);
         }
     };

@@ -108,6 +108,16 @@ extern "system" {
 #[link(name = "kernel32")]
 extern "system" {
     pub fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+    pub fn GetLastError() -> c_uint;
+    pub fn FormatMessageW(
+        flags: c_uint,
+        source: *mut c_void,
+        message_id: c_uint,
+        language_id: c_uint,
+        buffer: *mut u16,
+        buffer_size: c_uint,
+        arguments: *mut *mut u16,
+    ) -> c_uint;
     pub fn MessageBoxW(
         hwnd: *mut c_void,
         text: *const u16,
@@ -399,6 +409,84 @@ pub fn show_fatal_error(message: &str) {
             cap.as_ptr(),
             0x10, // MB_ICONERROR | MB_OK
         );
+    }
+}
+
+/// Format the last Win32 error into a human-readable message. Returns a
+/// `String` with the error code and description.
+pub fn format_last_error() -> String {
+    unsafe {
+        let err_code = GetLastError();
+        if err_code == 0 {
+            return "No error (Win32 error 0)".to_string();
+        }
+        let mut buf = [0u16; 256];
+        let len = FormatMessageW(
+            0x1000,
+            core::ptr::null_mut(),
+            err_code,
+            0,
+            buf.as_mut_ptr(),
+            256 as c_uint,
+            core::ptr::null_mut(),
+        );
+        if len > 0 {
+            let slice: &[u16] = buf.split(|&c| c == 0).next().unwrap_or(&buf);
+            let text: String = slice.iter()
+                .filter(|&&c| c >= 32 && c < 127)
+                .map(|&c| c as u8 as char)
+                .collect();
+            format!("Win32 error {} ({}): {}", err_code, error_name(err_code), text)
+        } else {
+            format!("Win32 error {} (unformatted)", err_code)
+        }
+    }
+}
+
+/// Format a specific Win32 error code into a human-readable message.
+pub fn format_last_error_with_code(err_code: c_uint) -> String {
+    unsafe {
+        if err_code == 0 {
+            return "No error (Win32 error 0)".to_string();
+        }
+        let mut buf = [0u16; 256];
+        let len = FormatMessageW(
+            0x1000,
+            core::ptr::null_mut(),
+            err_code,
+            0,
+            buf.as_mut_ptr(),
+            256 as c_uint,
+            core::ptr::null_mut(),
+        );
+        if len > 0 {
+            let slice: &[u16] = buf.split(|&c| c == 0).next().unwrap_or(&buf);
+            let text: String = slice.iter()
+                .filter(|&&c| c >= 32 && c < 127)
+                .map(|&c| c as u8 as char)
+                .collect();
+            format!("Win32 error {} ({}): {}", err_code, error_name(err_code), text)
+        } else {
+            format!("Win32 error {} (unformatted)", err_code)
+        }
+    }
+}
+
+/// Map common Win32 error codes to their symbolic names.
+fn error_name(code: c_uint) -> &'static str {
+    match code {
+        11 => "ERROR_INVALID_FUNCTION",
+        122 => "ERROR_INSUFFICIENT_BUFFER",
+        1410 => "ERROR_CLASS_ALREADY_EXISTS",
+        1411 => "ERROR_CLASS_DOES_NOT_EXIST",
+        1417 => "ERROR_INVALID_WINDOW_CLASS",
+        1418 => "ERROR_WINDOW_ALREADY_DISPLAYED",
+        1429 => "ERROR_WINDOW_NOT_DISPLAYED",
+        1421 => "ERROR_INVALID_HWND",
+        5 => "ERROR_ACCESS_DENIED",
+        12 => "ERROR_OUTOFMEMORY",
+        87 => "ERROR_INVALID_PARAMETER",
+        _ => "ERROR_UNKNOWN",
     }
 }
 

@@ -37,6 +37,8 @@ static QUIT: AtomicBool = AtomicBool::new(false);
 /// Client size (physical px) updated by `WM_SIZE` / `WM_DPICHANGED`.
 static CLIENT_W: AtomicUsize = AtomicUsize::new(0);
 static CLIENT_H: AtomicUsize = AtomicUsize::new(0);
+/// Last window-creation error message, stored so the caller can report it.
+static LAST_CREATE_ERROR: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 /// DPI scale (e.g. 1.0, 1.5, 2.0) updated on DPI change.
 static DPI_SCALE_X1000: AtomicUsize = AtomicUsize::new(1000);
 
@@ -183,6 +185,10 @@ impl Window {
     pub fn new(w: usize, h: usize) -> Option<Self> {
         unsafe {
             let hinstance = GetModuleHandleW(wide("kernel32.dll").as_ptr());
+            if hinstance.is_null() {
+                return None;
+            }
+
             let class_name = class_name();
 
             let mut wcex = zeroed::<WindowClassExW>();
@@ -196,16 +202,27 @@ impl Window {
             wcex.hbrBackground = core::ptr::null_mut();
             wcex.lpszClassName = class_name.as_ptr();
 
-            if RegisterClassExW(&wcex) == 0 {
-                // Class may already be registered (e.g. second instance); that's
-                // fine — continue to CreateWindowExW.
+            let reg_result = RegisterClassExW(&wcex);
+            if reg_result == 0 {
+                let err = GetLastError();
+                // ERROR_CLASS_ALREADY_EXISTS (1410) is fine — the class may be
+                // registered by a previous instance. Any other error is fatal.
+                if err != 1410 {
+                    return None;
+                }
             }
 
             // Make the process per-monitor DPI aware BEFORE creating the window.
+            // This is best-effort: if the API is unavailable (older Windows),
+            // the window still works at the system DPI.
             let _ = SetProcessDpiAwarenessContext(dpi_aware_v2());
 
             let title = wide("ASHLINE");
-            let hwnd = CreateWindowExW(
+
+            // Try creating the window with layered + app-window styles first.
+            // If that fails, retry with a simpler style (no layered, no
+            // app-window) — some systems reject the layered combination.
+            let mut hwnd = CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_APPWINDOW,
                 class_name.as_ptr(),
                 title.as_ptr(),
@@ -219,8 +236,36 @@ impl Window {
                 hinstance,
                 core::ptr::null_mut(),
             );
+
             if hwnd.is_null() {
-                return None;
+                let first_err = GetLastError();
+                // Fallback: try without layered + appwindow styles.
+                hwnd = CreateWindowExW(
+                    0,
+                    class_name.as_ptr(),
+                    title.as_ptr(),
+                    WS_POPUP | WS_CLIP_CHILDREN | WS_VISIBLE,
+                    0,
+                    0,
+                    w as c_int,
+                    h as c_int,
+                    core::ptr::null_mut(),
+                    core::ptr::null_mut(),
+                    hinstance,
+                    core::ptr::null_mut(),
+                );
+                if hwnd.is_null() {
+                    let second_err = GetLastError();
+                    // Store error info for the caller to report.
+                    let _ = LAST_CREATE_ERROR.lock().map(|mut g| {
+                        *g = format!(
+                            "CreateWindowExW failed.\n\nAttempt 1 (layered): {}\n\nAttempt 2 (simple): {}",
+                            super::win32::format_last_error_with_code(first_err),
+                            super::win32::format_last_error_with_code(second_err)
+                        );
+                    });
+                    return None;
+                }
             }
 
             // Layered window: per-pixel alpha blending via UpdateLayeredWindow.
@@ -253,6 +298,14 @@ impl Window {
             };
             win.presenter.resize(w, h);
             Some(win)
+        }
+    }
+
+    /// Get the last window-creation error message (if any).
+    pub fn last_create_error() -> String {
+        match LAST_CREATE_ERROR.lock() {
+            Ok(g) => g.clone(),
+            Err(p) => p.into_inner().clone(),
         }
     }
 
