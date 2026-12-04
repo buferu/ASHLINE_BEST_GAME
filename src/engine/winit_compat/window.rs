@@ -184,13 +184,31 @@ impl Window {
     /// Create the window at `w`×`h` physical pixels. Returns `None` on failure.
     pub fn new(w: usize, h: usize) -> Option<Self> {
         unsafe {
-            let hinstance = GetModuleHandleW(wide("kernel32.dll").as_ptr());
+            // --- Step 1: Get the application's own module handle ---
+            // GetModuleHandleW(NULL) returns the base module handle of the
+            // current process. This is the canonical hInstance for
+            // RegisterClassExW / CreateWindowExW. Using "kernel32.dll"
+            // is non-canonical and can cause silent CreateWindowExW failures.
+            let hinstance = GetModuleHandleW(core::ptr::null());
             if hinstance.is_null() {
+                let _ = LAST_CREATE_ERROR.lock().map(|mut g| {
+                    *g = "GetModuleHandleW(NULL) returned NULL — process has no module handle.".to_string();
+                });
                 return None;
+            }
+
+            // --- Step 2: Set DPI awareness BEFORE anything else ---
+            // DPI awareness must be set before window creation to avoid
+            // blurry or incorrectly-scaled rendering.
+            if SetProcessDpiAwarenessContext(dpi_aware_v2()) == 0 {
+                // Not fatal — fall back to system DPI. Log it.
+                let dpi_err = GetLastError();
+                let _ = dpi_err; // best-effort, ignore
             }
 
             let class_name = class_name();
 
+            // --- Step 3: Fill WNDCLASSEXW ---
             let mut wcex = zeroed::<WindowClassExW>();
             wcex.cbSize = size_of::<WindowClassExW>() as c_uint;
             wcex.style = 0;
@@ -200,16 +218,18 @@ impl Window {
             wcex.hInstance = hinstance;
             wcex.hCursor = LoadCursorW(core::ptr::null_mut(), wide("IDC_ARROW").as_ptr());
             wcex.hbrBackground = core::ptr::null_mut();
+            wcex.lpszMenuName = core::ptr::null();
             wcex.lpszClassName = class_name.as_ptr();
+            wcex.hIcon = core::ptr::null_mut();
+            wcex.hIconSm = core::ptr::null_mut();
 
+            // --- Step 4: Register the window class ---
             // RegisterClassExW returns an ATOM (u16). 0 means failure.
             let reg_atom = RegisterClassExW(&wcex);
             if reg_atom == 0 {
                 let err = GetLastError();
                 // ERROR_CLASS_ALREADY_EXISTS (1410) means the class is already
                 // registered (e.g. second instance) — that's fine, continue.
-                // Any other error means the class was NOT registered, which will
-                // cause CreateWindowExW to fail silently (GetLastError==0).
                 if err != 1410 {
                     let _ = LAST_CREATE_ERROR.lock().map(|mut g| {
                         *g = format!(
@@ -221,21 +241,16 @@ impl Window {
                 }
             }
 
-            // Make the process per-monitor DPI aware BEFORE creating the window.
-            // This is best-effort: if the API is unavailable (older Windows),
-            // the window still works at the system DPI.
-            let _ = SetProcessDpiAwarenessContext(dpi_aware_v2());
-
             let title = wide("ASHLINE");
 
-            // Try creating the window with layered + app-window styles first.
-            // If that fails, retry with a simpler style (no layered, no
-            // app-window) — some systems reject the layered combination.
+            // --- Step 5: Create the window (multi-fallback) ---
+            // Attempt 1: CreateWindowExW with layered + app-window + standard
+            // overlapped styles (canonical top-level window).
             let mut hwnd = CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_APPWINDOW,
                 class_name.as_ptr(),
                 title.as_ptr(),
-                WS_POPUP | WS_CLIP_CHILDREN,
+                WS_OVERLAPPEDWINDOW | WS_CLIP_CHILDREN,
                 0,
                 0,
                 w as c_int,
@@ -246,14 +261,15 @@ impl Window {
                 core::ptr::null_mut(),
             );
 
+            // Attempt 2: CreateWindowExW without layered/appwindow, with WS_VISIBLE.
+            let mut first_err: c_uint = 0;
             if hwnd.is_null() {
-                let first_err = GetLastError();
-                // Fallback: try without layered + appwindow styles.
+                first_err = GetLastError();
                 hwnd = CreateWindowExW(
                     0,
                     class_name.as_ptr(),
                     title.as_ptr(),
-                    WS_POPUP | WS_CLIP_CHILDREN | WS_VISIBLE,
+                    WS_OVERLAPPEDWINDOW | WS_CLIP_CHILDREN | WS_VISIBLE,
                     0,
                     0,
                     w as c_int,
@@ -263,18 +279,40 @@ impl Window {
                     hinstance,
                     core::ptr::null_mut(),
                 );
-                if hwnd.is_null() {
-                    let second_err = GetLastError();
-                    // Store error info for the caller to report.
-                    let _ = LAST_CREATE_ERROR.lock().map(|mut g| {
-                        *g = format!(
-                            "CreateWindowExW failed.\n\nAttempt 1 (layered): {}\n\nAttempt 2 (simple): {}",
-                            super::win32::format_last_error_with_code(first_err),
-                            super::win32::format_last_error_with_code(second_err)
-                        );
-                    });
-                    return None;
-                }
+            }
+
+            // Attempt 3: CreateWindowExW with minimal style — no extended
+            // styles, no layered, plain overlapped window.
+            let mut second_err: c_uint = 0;
+            if hwnd.is_null() {
+                second_err = GetLastError();
+                hwnd = CreateWindowExW(
+                    0,
+                    class_name.as_ptr(),
+                    title.as_ptr(),
+                    WS_OVERLAPPED | WS_VISIBLE,
+                    0,
+                    0,
+                    w as c_int,
+                    h as c_int,
+                    core::ptr::null_mut(),
+                    core::ptr::null_mut(),
+                    hinstance,
+                    core::ptr::null_mut(),
+                );
+            }
+
+            if hwnd.is_null() {
+                let third_err = GetLastError();
+                let _ = LAST_CREATE_ERROR.lock().map(|mut g| {
+                    *g = format!(
+                        "All CreateWindow attempts failed.\n\nAttempt 1 (CreateWindowExW layered): {}\n\nAttempt 2 (CreateWindowExW simple): {}\n\nAttempt 3 (CreateWindowExW minimal): {}",
+                        super::win32::format_last_error_with_code(first_err),
+                        super::win32::format_last_error_with_code(second_err),
+                        super::win32::format_last_error_with_code(third_err)
+                    );
+                });
+                return None;
             }
 
             // Layered window: per-pixel alpha blending via UpdateLayeredWindow.

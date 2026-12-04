@@ -173,6 +173,11 @@ pub const WS_OVERLAPPED: c_ulong = 0x0000_0000;
 pub const WS_POPUP: c_ulong = 0x8000_0000;
 pub const WS_VISIBLE: c_ulong = 0x1000_0000;
 pub const WS_CLIP_CHILDREN: c_ulong = 0x2000_0000;
+pub const WS_CAPTION: c_ulong = 0x00C0_0000;
+pub const WS_SYSMENU: c_ulong = 0x0000_0080;
+pub const WS_MINIMIZEBOX: c_ulong = 0x0002_0000;
+pub const WS_MAXIMIZEBOX: c_ulong = 0x0010_0000;
+pub const WS_OVERLAPPEDWINDOW: c_ulong = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
 
 pub const GWL_STYLE: c_int = -16;
 pub const GWL_EXSTYLE: c_int = -20;
