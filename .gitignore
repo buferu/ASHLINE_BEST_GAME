@@ -1,0 +1,9 @@
+/target
+/dist
+*.exe
+*.pdb
+*.ilk
+*.obj
+*.7z
+*.tar.gz
+.toolchain_sysroot

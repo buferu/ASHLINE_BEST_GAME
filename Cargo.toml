@@ -1,0 +1,37 @@
+[package]
+name = "ASHLINE"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.92"
+description = "ASHLINE (Bledny Meridian) — an atmospheric open-world ASCII game for Windows."
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Single self-contained executable for x86_64-pc-windows-msvc.
+# Zero third-party dependencies: only the Rust standard library plus
+# hand-written Win32 FFI. No external assets — everything is generated
+# in code or embedded with include_bytes!.
+[dependencies]
+
+[dev-dependencies]
+
+[lib]
+name = "ashline"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ASHLINE"
+path = "src/bin/ashline.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+# Keep debug info out of the shipped binary; PDB is only for dev.
+debug = false
+
+[profile.dev]
+opt-level = 1
+panic = "abort"

@@ -1,0 +1,12 @@
+[package]
+name = "rustc-literal-escaper"
+version = "0.0.5"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+core = { version = "1.0", package = "rustc-std-workspace-core" }
+
+[features]
+default = []
+rustc-dep-of-std = []
