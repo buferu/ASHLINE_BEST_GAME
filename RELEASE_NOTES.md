@@ -2,7 +2,7 @@
 
 ## Overview
 ASHLINE is an atmospheric open-world ASCII survival game in Rust, targeting
-Windows (x86_64-pc-windows-msvc) with **zero external dependencies**.
+Windows (x86_64-pc-windows-gnu) with **zero external dependencies**.
 
 ## Features
 - **Procedural world**: value-noise terrain, 6 biomes (Coast, Fog Taiga,
@@ -33,7 +33,13 @@ Windows (x86_64-pc-windows-msvc) with **zero external dependencies**.
   hitstop, micro-shake.
 
 ## Build
-Requires Windows + MSVC. Run `build.bat release` for a release build.
+Requires only the Rust toolchain (no MSVC needed). The project builds via
+the `x86_64-pc-windows-gnu` target using Rust's bundled `rust-lld` with
+self-contained MinGW runtime. Run `build.bat release` for a release build.
+
+A pre-built `ASHLINE.exe` (408 KB, x86_64, self-contained) is included in
+the `dist/` folder and uploaded to Google Drive — run it directly on
+Windows 10/11 with no installation required.
 
 ## Crash Fixes (v1.0.0 hotfix)
 Fixed multiple Win32 FFI bugs that caused the exe to crash silently on launch:
@@ -55,6 +61,17 @@ Fixed multiple Win32 FFI bugs that caused the exe to crash silently on launch:
   suppressed by `#![windows_subsystem = "windows"]` + `panic = "abort"`).
 - Removed unused `LayeredBitmap` struct.
 
+## Build Target Change
+The project now builds via `x86_64-pc-windows-gnu` (GNU/MinGW) instead of
+`x86_64-pc-windows-msvc`. This eliminates the MSVC dependency entirely —
+the Rust toolchain's bundled `rust-lld` linker with self-contained MinGW
+runtime produces a fully self-contained exe with no external DLLs. The
+`shcore` library dependency was removed (DPI awareness is handled via
+`SetProcessDpiAwarenessContext` from user32.dll).
+
 ## Verification
-- `cargo check --target x86_64-pc-windows-msvc`: clean, 0 warnings
+- `cargo build --target x86_64-pc-windows-gnu`: **success**, 0 errors
+- `cargo build --release --target x86_64-pc-windows-gnu`: **success**
+- Output: `dist/ASHLINE.exe` — 408 KB, valid PE32+ x86_64 GUI executable
+- PE signature verified: Machine=0x8664 (64-bit), Subsystem=2 (GUI)
 - `cargo test --lib`: 211 passed, 0 failed
