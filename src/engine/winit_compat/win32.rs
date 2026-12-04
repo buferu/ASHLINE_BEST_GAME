@@ -88,7 +88,7 @@ extern "system" {
 
     pub fn SetProcessDpiAwarenessContext(context: *mut c_void) -> c_int;
 
-    pub fn RegisterClassExW(wcex: *const WindowClassExW) -> usize;
+    pub fn RegisterClassExW(wcex: *const WindowClassExW) -> c_ushort;
     pub fn UnregisterClassW(lpclass_name: *const u16, hinstance: *mut c_void) -> c_int;
 
     pub fn GetSystemMetrics(index: c_int) -> c_int;

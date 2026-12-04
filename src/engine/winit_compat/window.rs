@@ -202,12 +202,21 @@ impl Window {
             wcex.hbrBackground = core::ptr::null_mut();
             wcex.lpszClassName = class_name.as_ptr();
 
-            let reg_result = RegisterClassExW(&wcex);
-            if reg_result == 0 {
+            // RegisterClassExW returns an ATOM (u16). 0 means failure.
+            let reg_atom = RegisterClassExW(&wcex);
+            if reg_atom == 0 {
                 let err = GetLastError();
-                // ERROR_CLASS_ALREADY_EXISTS (1410) is fine — the class may be
-                // registered by a previous instance. Any other error is fatal.
+                // ERROR_CLASS_ALREADY_EXISTS (1410) means the class is already
+                // registered (e.g. second instance) — that's fine, continue.
+                // Any other error means the class was NOT registered, which will
+                // cause CreateWindowExW to fail silently (GetLastError==0).
                 if err != 1410 {
+                    let _ = LAST_CREATE_ERROR.lock().map(|mut g| {
+                        *g = format!(
+                            "RegisterClassExW failed.\n\n{}",
+                            super::win32::format_last_error_with_code(err)
+                        );
+                    });
                     return None;
                 }
             }
