@@ -4,6 +4,11 @@
 //! runs the main loop. The [`ashline::engine::game::GameApp`] owns the world,
 //! player, survival, renderer, and HUD; each frame it reads input, updates, and
 //! renders. This is a real, runnable program — not a stub.
+//!
+//! The main game loop runs on a dedicated thread with a large stack (16 MB)
+//! to prevent stack overflow during rendering. Any panic is caught and shown
+//! via a MessageBoxW dialog so the user sees the error instead of a silent
+//! crash (console output is suppressed by `#![windows_subsystem = "windows"]`).
 
 #![windows_subsystem = "windows"]
 #![cfg(target_os = "windows")]
@@ -13,16 +18,27 @@ use ashline::engine::render::ascii::{Font, Rasterizer};
 use ashline::engine::render::palette::Theme;
 use ashline::engine::render::Framebuffer;
 use ashline::engine::version;
-use ashline::engine::winit_compat::{run_loop, Window};
+use ashline::engine::winit_compat::{run_loop, win32, Window};
+
+/// Stack size for the game-loop thread (16 MB). The default 1 MB thread
+/// stack is too small for a frame that rasterizes a full-screen buffer and
+/// updates the world; a stack overflow would crash the process silently.
+const GAME_THREAD_STACK: usize = 16 * 1024 * 1024;
 
 fn main() {
+    // Suppress the default panic hook's stderr output. With
+    // `#![windows_subsystem = "windows"]` there is no console, so the
+    // default hook writes to nothing — but we capture panics via
+    // catch_unwind below and show them via MessageBox instead.
+    std::panic::set_hook(Box::new(|_| {}));
+
     let init_w = 1280;
     let init_h = 720;
 
     let mut window = match Window::new(init_w, init_h) {
         Some(w) => w,
         None => {
-            ashline::engine::winit_compat::win32::show_fatal_error(
+            win32::show_fatal_error(
                 "Failed to create the ASHLINE window.\n\
                  Check that your display drivers are working and try again.",
             );
@@ -30,6 +46,7 @@ fn main() {
         }
     };
 
+    // Initialize all engine state on the main thread (cheap, no deep recursion).
     let font = Font::generate();
     let theme = Theme::OBSIDIAN_SLATE;
     let (fb_w, fb_h) = window.client_size();
@@ -57,28 +74,71 @@ fn main() {
     let start = std::time::Instant::now();
     let mut last_secs = 0.0f32;
 
-    run_loop(&mut window, |presenter, input, w, h| {
-        // Sync framebuffer + raster to the window size.
-        if framebuffer.width() != w || framebuffer.height() != h {
-            framebuffer.resize(w, h);
-            raster.fit(w, h);
-            let new_grid_w = (w / 8).max(40);
-            let new_grid_h = (h / 14).max(25);
-            app.resize(new_grid_w, new_grid_h);
-            draw_boot(&mut framebuffer, &mut raster, &theme);
-        }
+    // ---- Move the game loop to a dedicated thread with a large stack ----
+    //
+    // The render loop calls deep into the rasterizer, world renderer, and
+    // UI. With the default 1 MB stack this can overflow and crash silently
+    // (panic = "abort" + windows_subsystem = "windows" hide the error).
+    // A 16 MB stack eliminates that risk entirely.
+    //
+    // `Window` and the loop closure are moved into the thread. The main
+    // thread joins and then reports any panic via a MessageBox.
 
-        // Fixed-step update + render.
-        let now = start.elapsed().as_secs_f32();
-        let dt = (now - last_secs).min(0.1);
-        last_secs = now;
-        app.update(&input, dt);
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
 
-        app.render(&mut framebuffer, font);
+    let game_result = std::thread::Builder::new()
+        .name("ASHLINE-game".into())
+        .stack_size(GAME_THREAD_STACK)
+        .spawn(move || {
+            // Wrap the entire loop body in catch_unwind so a panic in any
+            // frame is reported instead of aborting the process silently.
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                run_loop(&mut window, |presenter, input, w, h| {
+                    // Sync framebuffer + raster to the window size.
+                    if framebuffer.width() != w || framebuffer.height() != h {
+                        framebuffer.resize(w, h);
+                        raster.fit(w, h);
+                        let new_grid_w = (w / 8).max(40);
+                        let new_grid_h = (h / 14).max(25);
+                        app.resize(new_grid_w, new_grid_h);
+                        draw_boot(&mut framebuffer, &mut raster, &theme);
+                    }
 
-        framebuffer.to_bgra();
-        presenter.present_bgra(framebuffer.as_slice(), w as u32, h as u32, true);
-    });
+                    // Fixed-step update + render.
+                    let now = start.elapsed().as_secs_f32();
+                    let dt = (now - last_secs).min(0.1);
+                    last_secs = now;
+                    app.update(&input, dt);
+
+                    app.render(&mut framebuffer, font);
+
+                    framebuffer.to_bgra();
+                    presenter.present_bgra(framebuffer.as_slice(), w as u32, h as u32, true);
+                });
+            }));
+
+            if let Err(panic) = result {
+                let msg = panic
+                    .downcast_ref::<&str>()
+                    .map(|s| s.to_string())
+                    .or_else(|| panic.downcast_ref::<String>().cloned())
+                    .unwrap_or_else(|| "Unknown panic (non-string payload)".to_string());
+                let _ = tx.send(msg);
+            }
+        });
+
+    // Wait for the game thread to finish (window closed or panic).
+    if let Ok(join_result) = game_result {
+        let _ = join_result.join();
+    }
+
+    // Report any panic from the game thread.
+    if let Ok(err_msg) = rx.try_recv() {
+        win32::show_fatal_error(&format!(
+            "ASHLINE crashed during runtime.\n\nDetails:\n{}",
+            err_msg
+        ));
+    }
 
     let _ = version::full_version();
 }

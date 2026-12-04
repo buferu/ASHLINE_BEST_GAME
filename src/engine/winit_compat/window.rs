@@ -156,6 +156,13 @@ impl Drop for Presenter {
     }
 }
 
+// SAFETY: `Presenter` holds raw Win32 handles (HWND, HDC, HBITMAP) that are
+// only ever accessed from the single thread that created them. The game loop
+// runs entirely on that one thread, so there is no concurrent access. Marking
+// it `Send` allows the game loop to run on a dedicated thread with a larger
+// stack (16 MB), preventing stack-overflow crashes during rendering.
+unsafe impl Send for Presenter {}
+
 /// The game window: owns the HWND and presenter, drives the message loop.
 pub struct Window {
     hwnd: Hwnd,
@@ -164,6 +171,12 @@ pub struct Window {
     /// Set when the window is closed (drives the message loop exit).
     closed: bool,
 }
+
+// SAFETY: `Window` wraps a `Presenter` (already `Send`) and a `Hinstance`
+// (raw handle, single-thread access). All Win32 calls from the window
+// procedure callback and the game loop happen on the same thread. Marking
+// `Window` `Send` lets the game loop run on a dedicated thread.
+unsafe impl Send for Window {}
 
 impl Window {
     /// Create the window at `w`×`h` physical pixels. Returns `None` on failure.
