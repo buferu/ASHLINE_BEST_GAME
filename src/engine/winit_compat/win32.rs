@@ -152,11 +152,6 @@ extern "system" {
     pub fn DeleteDC(hdc: *mut c_void) -> c_int;
 }
 
-#[link(name = "shcore")]
-extern "system" {
-    pub fn SetProcessDpiAwareness(awareness: c_int) -> c_int;
-}
-
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------

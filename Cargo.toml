@@ -2,7 +2,7 @@
 name = "ASHLINE"
 version = "1.0.0"
 edition = "2021"
-rust-version = "1.92"
+rust-version = "1.88"
 description = "ASHLINE (Bledny Meridian) — an atmospheric open-world ASCII game for Windows."
 license = "MIT OR Apache-2.0"
 publish = false
