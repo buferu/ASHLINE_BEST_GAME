@@ -1,19 +1,19 @@
 @echo off
 REM ===========================================================================
-REM  ASHLINE build script (Windows, x86_64-pc-windows-msvc)
+REM  ASHLINE build script (Windows, x86_64-pc-windows-gnu)
 REM  UTF-8, no console in the release binary.
 REM
 REM  Usage:
 REM    build.bat            dev build  (opt-level 1, debug info)
-REM    build.bat release    optimized release (opt-level 3, lto, strip, panic=abort)
+REM    build.bat release    optimized release (opt-level 3, strip, panic=abort)
 REM    build.bat test       run the test suite
 REM    build.bat clippy     run clippy with -D warnings
 REM    build.bat pack       produce a max-compressed .7z of the release build
 REM
-REM  The release build requires the MSVC Build Tools (link.exe + the Windows
-REM  SDK import libraries + CRT). lld-link is used when available; MSVC's
-REM  link.exe is the fallback. The result is a single self-contained
-REM  ASHLINE.exe with a static CRT — no external DLLs or assets.
+REM  Builds via the x86_64-pc-windows-gnu target using Rust's bundled
+REM  self-contained MinGW runtime. No MSVC Build Tools required — just
+REM  the Rust toolchain. The result is a single self-contained ASHLINE.exe
+REM  with a static CRT — no external DLLs or assets.
 REM ===========================================================================
 
 setlocal enableextensions enabledelayedexpansion
@@ -23,7 +23,8 @@ set "ROOT=%~dp0"
 set "ROOT=%ROOT:~0,-1%"
 cd /d "%ROOT%"
 
-set "TARGET=x86_64-pc-windows-msvc"
+set "TARGET=x86_64-pc-windows-gnu"
+set "RUSTFLAGS=-C linker=rust-lld -C link-self-contained=yes"
 set "MODE=%~1"
 if "%MODE%"=="" set "MODE=dev"
 
@@ -63,22 +64,11 @@ if errorlevel 1 (
     echo   target installed.
 )
 
-REM ---- Detect the linker ---------------------------------------------------
-REM Prefer lld-link if present (faster, single-file); fall back to MSVC link.exe.
+REM ---- Linker -------------------------------------------------------------
+REM The x86_64-pc-windows-gnu target uses Rust's bundled rust-lld with
+REM self-contained MinGW runtime. No external linker needed.
+echo   Using rust-lld (bundled) with self-contained MinGW runtime.
 set "LINKER_FLAG="
-where lld-link >nul 2>nul
-if not errorlevel 1 (
-    echo   Using lld-link as the linker.
-    set "LINKER_FLAG=-C linker=lld-link"
-) else (
-    where link.exe >nul 2>nul
-    if errorlevel 1 (
-        echo   WARNING: neither lld-link nor link.exe found.
-        echo   Install Visual Studio Build Tools with the C++ workload.
-    ) else (
-        echo   Using MSVC link.exe as the linker.
-    )
-)
 
 REM ---- Mode dispatch ------------------------------------------------------
 if /i "%MODE%"=="test" (
