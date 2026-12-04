@@ -34,3 +34,27 @@ Windows (x86_64-pc-windows-msvc) with **zero external dependencies**.
 
 ## Build
 Requires Windows + MSVC. Run `build.bat release` for a release build.
+
+## Crash Fixes (v1.0.0 hotfix)
+Fixed multiple Win32 FFI bugs that caused the exe to crash silently on launch:
+- **`wide_no_null()` misuse**: `GetModuleHandleW("kernel32.dll")` and
+  `LoadCursorW(IDC_ARROW)` were called with non-null-terminated strings.
+  Windows read past the buffer, returning NULL → `CreateWindowExW` failed
+  → silent `exit(1)`. Now uses `wide()` (null-terminated).
+- **`UpdateLayeredWindow` wrong signature**: was passing a `LayeredBitmap`
+  struct and a `Size` where Win32 expects a `BLENDFUNCTION` struct for the
+  blend-info pointer. Added `BlendFunction { src, dst, ac, ax }` with
+  `src_over()` (AC_SRC_OVER = 0x02).
+- **`SetLayeredWindowAttributes` with `LWA_COLORKEY`**: made black pixels
+  transparent, conflicting with per-pixel alpha blending. Removed
+  `LWA_COLORKEY`, kept `LWA_ALPHA` only.
+- **`present_bgra` null-pointer guards**: if DIB allocation failed,
+  `hbitmap`/`dib` were null → `SetDIBits` would crash. Added guards.
+- **`show_fatal_error()` via `MessageBoxW`**: startup failures now show a
+  visible error dialog instead of silently exiting (console output is
+  suppressed by `#![windows_subsystem = "windows"]` + `panic = "abort"`).
+- Removed unused `LayeredBitmap` struct.
+
+## Verification
+- `cargo check --target x86_64-pc-windows-msvc`: clean, 0 warnings
+- `cargo test --lib`: 211 passed, 0 failed
